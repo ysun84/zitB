@@ -1,0 +1,515 @@
+---
+title: "24 hpi Clod Lipo bac_burden Marco"
+author: "Yuang Sun"
+output: html_document
+---
+
+Place Clod_Lipo_Marco_combined_tidy_dataset.csv beside this document before
+knitting. Install the packages loaded below.
+
+```{r}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(dplyr)
+library(ggplot2)
+library(lmerTest)
+library(emmeans)
+library(ggeffects)
+library(modelr)
+library(scales)
+library(ggprism)
+library(ggbeeswarm)
+library(ggsignif)
+library(ggtext)
+library(pbkrtest)
+```
+
+## Input data and normalization
+
+The strain groups are WT and ΔzitB. Clod denotes clodronate liposomes,
+and Lipo denotes control liposomes. Each row represents one quantified region. The outcomes are positive area per 10,000 px². The transformed responses use log10(outcome + 1).
+
+```{r}
+Marco_clod_lipo <- read.csv("Clod_Lipo_Marco_combined_tidy_dataset.csv") %>%
+  mutate(
+    Strain = factor(Strain, levels = c("WT", "zitB")),
+    Treatment = factor(Treatment, levels = c("Clod", "Lipo")),
+    Rabbit = factor(Rabbit),
+    Shigella_area = as.numeric(Shigella_area),
+    Mucosa_marco_area = as.numeric(Mucosa_marco_area),
+    Mucosa_area = as.numeric(Mucosa_area)
+  ) %>%
+  mutate(
+    Mucosa_area = Mucosa_area / 10000,
+    bac_burden = Shigella_area / Mucosa_area,
+    Norm_mucosa_marco_area = Mucosa_marco_area / Mucosa_area,
+    Log10_bac_burden = log10(bac_burden + 1),
+    Log10_Norm_mucosa_marco_area = log10(Norm_mucosa_marco_area + 1)
+  )
+```
+
+```{r}
+Marco_clod_lipo %>%
+  count(Treatment, Strain, Rabbit)
+```
+
+## Model comparisons and inference
+
+For each outcome and response scale, compare models with and without a
+strain-by-treatment interaction using a likelihood-ratio test, AIC, and BIC.
+Both candidate models are fitted by maximum likelihood with a random
+intercept for rabbit. The selected models below are fitted by restricted
+maximum likelihood for the contrasts and residual checks. The reported
+strain comparisons within each treatment use the log10-scale fits.
+
+## Bacterial burden
+
+### Original scale comparison and diagnostics
+
+```{r}
+mod_bac_add_ml <- lmer(
+  bac_burden ~ Strain + Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = FALSE
+)
+
+mod_bac_int_ml <- lmer(
+  bac_burden ~ Strain * Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = FALSE
+)
+
+anova(mod_bac_add_ml, mod_bac_int_ml)
+AIC(mod_bac_add_ml, mod_bac_int_ml)
+BIC(mod_bac_add_ml, mod_bac_int_ml)
+```
+
+```{r}
+mod_bac_final <- lmer(
+  bac_burden ~ Strain + Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = TRUE
+)
+
+summary(mod_bac_final)
+
+bac_emm_strain <- emmeans(mod_bac_final, ~ Strain)
+bac_emm_treatment <- emmeans(mod_bac_final, ~ Treatment)
+
+bac_emm_strain
+pairs(bac_emm_strain)
+
+bac_emm_treatment
+pairs(bac_emm_treatment)
+```
+
+```{r}
+Marco_clod_lipo <- Marco_clod_lipo %>%
+  add_residuals(mod_bac_final, var = "bac_resid_final") %>%
+  add_predictions(mod_bac_final, var = "bac_fitted_final")
+
+Marco_clod_lipo %>%
+  ggplot(aes(sample = bac_resid_final)) +
+  geom_qq() +
+  geom_qq_line()
+
+Marco_clod_lipo %>%
+  ggplot(aes(x = bac_fitted_final, y = bac_resid_final)) +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_hline(yintercept = 0, linetype = "dashed")
+```
+
+### Log10-scale comparison and hypothesis tests
+
+```{r}
+mod_log_bac_add_ml <- lmer(
+  Log10_bac_burden ~ Strain + Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = FALSE
+)
+
+mod_log_bac_int_ml <- lmer(
+  Log10_bac_burden ~ Strain * Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = FALSE
+)
+
+anova(mod_log_bac_add_ml, mod_log_bac_int_ml)
+AIC(mod_log_bac_add_ml, mod_log_bac_int_ml)
+BIC(mod_log_bac_add_ml, mod_log_bac_int_ml)
+```
+
+```{r}
+mod_log_bac_final <- lmer(
+  Log10_bac_burden ~ Strain * Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = TRUE
+)
+
+summary(mod_log_bac_final)
+emmeans(mod_log_bac_final, specs = "Strain", by = "Treatment")
+pairs(emmeans(mod_log_bac_final, specs = "Strain", by = "Treatment"))
+```
+
+```{r}
+Marco_clod_lipo <- Marco_clod_lipo %>%
+  add_residuals(mod_log_bac_final, var = "log_bac_resid_final") %>%
+  add_predictions(mod_log_bac_final, var = "log_bac_fitted_final")
+
+Marco_clod_lipo %>%
+  ggplot(aes(sample = log_bac_resid_final)) +
+  geom_qq() +
+  geom_qq_line()
+
+Marco_clod_lipo %>%
+  ggplot(aes(x = log_bac_fitted_final, y = log_bac_resid_final)) +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_hline(yintercept = 0, linetype = "dashed")
+
+Marco_clod_lipo %>%
+  ggplot(aes(x = Rabbit, y = log_bac_resid_final)) +
+  geom_boxplot() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+## Mucosa MARCO
+
+The selected fits include the interaction on both response scales.
+
+### Original scale comparison and diagnostics
+
+```{r}
+mod_marco_add_ml <- lmer(
+  Norm_mucosa_marco_area ~ Strain + Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = FALSE
+)
+
+mod_marco_int_ml <- lmer(
+  Norm_mucosa_marco_area ~ Strain * Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = FALSE
+)
+
+anova(mod_marco_add_ml, mod_marco_int_ml)
+AIC(mod_marco_add_ml, mod_marco_int_ml)
+BIC(mod_marco_add_ml, mod_marco_int_ml)
+```
+
+```{r}
+mod_marco_final <- lmer(
+  Norm_mucosa_marco_area ~ Strain * Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = TRUE
+)
+
+summary(mod_marco_final)
+
+marco_emm <- emmeans(mod_marco_final, ~ Strain * Treatment)
+marco_emm
+
+pairs(marco_emm, by = "Treatment", adjust = "tukey")
+pairs(marco_emm, by = "Strain", adjust = "tukey")
+```
+
+```{r}
+Marco_clod_lipo <- Marco_clod_lipo %>%
+  add_residuals(mod_marco_final, var = "marco_resid_final") %>%
+  add_predictions(mod_marco_final, var = "marco_fitted_final")
+
+Marco_clod_lipo %>%
+  ggplot(aes(sample = marco_resid_final)) +
+  geom_qq() +
+  geom_qq_line()
+
+Marco_clod_lipo %>%
+  ggplot(aes(x = marco_fitted_final, y = marco_resid_final)) +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_hline(yintercept = 0, linetype = "dashed")
+```
+
+### Log10-scale comparison and hypothesis tests
+
+```{r}
+mod_log_marco_add_ml <- lmer(
+  Log10_Norm_mucosa_marco_area ~ Strain + Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = FALSE
+)
+
+mod_log_marco_int_ml <- lmer(
+  Log10_Norm_mucosa_marco_area ~ Strain * Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = FALSE
+)
+
+anova(mod_log_marco_add_ml, mod_log_marco_int_ml)
+AIC(mod_log_marco_add_ml, mod_log_marco_int_ml)
+BIC(mod_log_marco_add_ml, mod_log_marco_int_ml)
+```
+
+```{r}
+mod_log_marco_final <- lmer(
+  Log10_Norm_mucosa_marco_area ~ Strain * Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = TRUE
+)
+
+summary(mod_log_marco_final)
+emmeans(mod_log_marco_final, specs = "Strain", by = "Treatment")
+pairs(emmeans(mod_log_marco_final, specs = "Strain", by = "Treatment"))
+```
+
+```{r}
+Marco_clod_lipo <- Marco_clod_lipo %>%
+  add_residuals(mod_log_marco_final, var = "log_marco_resid_final") %>%
+  add_predictions(mod_log_marco_final, var = "log_marco_fitted_final")
+
+Marco_clod_lipo %>%
+  ggplot(aes(sample = log_marco_resid_final)) +
+  geom_qq() +
+  geom_qq_line()
+
+Marco_clod_lipo %>%
+  ggplot(aes(x = log_marco_fitted_final, y = log_marco_resid_final)) +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_hline(yintercept = 0, linetype = "dashed")
+
+Marco_clod_lipo %>%
+  ggplot(aes(x = Rabbit, y = log_marco_resid_final)) +
+  geom_boxplot() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+## Figures on the original scale
+
+Both figures use original scale interaction fits. Each dot is a prediction
+for one rabbit at its strain and treatment. Uncomment a ggsave line to export the corresponding TIFF.
+
+```{r}
+strain_labels <- c(
+  "WT" = "WT",
+  "zitB" = "Δ*zitB*"
+)
+
+strain_colors <- c(
+  "WT" = "#323232",
+  "zitB" = "#1B6393"
+)
+
+Marco_clod_lipo <- Marco_clod_lipo %>%
+  mutate(
+    Strain = factor(Strain, levels = c("WT", "zitB")),
+    Treatment = factor(Treatment, levels = c("Lipo", "Clod"))
+  )
+
+treatment_labels <- c(
+  "Lipo" = "Control liposome",
+  "Clod" = "Clodronate liposome"
+)
+```
+
+### Bacterial burden
+
+```{r}
+mod_bac_plot <- lmer(
+  bac_burden ~ Strain * Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = TRUE
+)
+
+predicted_bac <- ggpredict(
+  mod_bac_plot,
+  terms = c("Strain", "Rabbit", "Treatment"),
+  type = "random"
+) %>%
+  as_tibble() %>%
+  rename(
+    Strain = x,
+    Rabbit = group,
+    Treatment = facet,
+    Predicted_bac_burden = predicted
+  )
+
+filtered_predicted_bac <- predicted_bac %>%
+  semi_join(
+    Marco_clod_lipo %>%
+      distinct(Strain, Rabbit, Treatment),
+    by = c("Strain", "Rabbit", "Treatment")
+  ) %>%
+  mutate(
+    Strain = factor(Strain, levels = c("WT", "zitB")),
+    Treatment = factor(Treatment, levels = c("Lipo", "Clod"))
+  )
+```
+
+```{r}
+bac_annotations <- tibble(
+  Treatment = factor(c("Lipo", "Clod"), levels = c("Lipo", "Clod")),
+  xmin = c(1, 1),
+  xmax = c(2, 2),
+  annotations = c("***", "ns"),
+  y_position = c(1900, 3300)
+)
+```
+
+```{r}
+filtered_predicted_bac %>%
+  ggplot(aes(x = Strain, y = Predicted_bac_burden)) +
+  geom_boxplot(
+    aes(fill = Strain),
+    width = 0.55,
+    alpha = 0.5,
+    outlier.colour = NA
+  ) +
+  geom_quasirandom(
+    aes(fill = Strain),
+    width = 0.25,
+    size = 6,
+    shape = 21,
+    stroke = 0.6,
+    color = "grey30"
+  ) +
+  facet_wrap(~ Treatment, nrow = 1, labeller = as_labeller(treatment_labels)) +
+  scale_x_discrete(labels = strain_labels) +
+  scale_fill_manual(values = strain_colors) +
+  scale_y_continuous(limits = c(0, 4000),
+    breaks = pretty_breaks()
+  ) +
+  labs(
+    x = "",
+    y = "Bacterial burden"
+  ) +
+  theme_prism(base_size = 32) +
+  theme(
+    axis.title.x = element_text(size = 32),
+    axis.title.y = element_text(size = 30),
+    axis.text.x = ggtext::element_markdown(size = 32),
+    axis.text.y = element_text(size = 32),
+    legend.title = element_text(size = 32),
+    legend.text = element_text(size = 32),
+    strip.text = element_text(size = 32)
+  )+
+  geom_signif(
+    data = bac_annotations,
+    aes(
+      xmin = xmin,
+      xmax = xmax,
+      annotations = annotations,
+      y_position = y_position
+    ),
+    manual = TRUE,
+    inherit.aes = FALSE,
+    textsize = 10,
+    fontface = "bold",
+    tip_length = 0.03,
+    vjust = 0,
+    color = "black",
+    size = 1
+  ) +
+  guides(fill = "none")
+#ggsave("Bacterial_burden_Clod_Lipo.tiff", width = 14, height = 8, dpi = 300)
+```
+
+### Mucosa MARCO
+
+```{r}
+mod_marco_plot <- lmer(
+  Norm_mucosa_marco_area ~ Strain * Treatment + (1 | Rabbit),
+  data = Marco_clod_lipo,
+  REML = TRUE
+)
+
+predicted_marco <- ggpredict(
+  mod_marco_plot,
+  terms = c("Strain", "Rabbit", "Treatment"),
+  type = "random"
+) %>%
+  as_tibble() %>%
+  rename(
+    Strain = x,
+    Rabbit = group,
+    Treatment = facet,
+    Predicted_mucosa_marco = predicted
+  )
+
+filtered_predicted_marco <- predicted_marco %>%
+  semi_join(
+    Marco_clod_lipo %>%
+      distinct(Strain, Rabbit, Treatment),
+    by = c("Strain", "Rabbit", "Treatment")
+  ) %>%
+  mutate(
+    Strain = factor(Strain, levels = c("WT", "zitB")),
+    Treatment = factor(Treatment, levels = c("Lipo", "Clod"))
+  )
+```
+
+```{r}
+marco_annotations <- tibble(
+  Treatment = factor(c("Lipo", "Clod"), levels = c("Lipo", "Clod")),
+  xmin = c(1, 1),
+  xmax = c(2, 2),
+  annotations = c("***", "ns"),
+  y_position = c(570, 100)
+)
+```
+
+```{r}
+filtered_predicted_marco %>%
+  ggplot(aes(x = Strain, y = Predicted_mucosa_marco)) +
+  geom_boxplot(
+    aes(fill = Strain),
+    width = 0.55,
+    alpha = 0.5,
+    outlier.colour = NA
+  ) +
+  geom_quasirandom(
+    aes(fill = Strain),
+    width = 0.25,
+    size = 6,
+    shape = 21,
+    stroke = 0.6,
+    color = "grey30"
+  ) +
+  facet_wrap(~ Treatment, nrow = 1, labeller = as_labeller(treatment_labels)) +
+  scale_x_discrete(labels = strain_labels) +
+  scale_fill_manual(values = strain_colors) +
+  scale_y_continuous(
+    limits = c(0, 700),
+    breaks = pretty_breaks()
+  ) +
+  labs(
+    x = "",
+    y = "Normalized mucosa MARCO area"
+  ) +
+  theme_prism(base_size = 32) +
+  theme(
+    axis.title.x = element_text(size = 32),
+    axis.title.y = element_text(size = 30),
+    axis.text.x = ggtext::element_markdown(size = 32),
+    axis.text.y = element_text(size = 32),
+    legend.title = element_text(size = 32),
+    legend.text = element_text(size = 32),
+    strip.text = element_text(size = 32)
+  ) +
+  geom_signif(
+    data = marco_annotations,
+    aes(
+      xmin = xmin,
+      xmax = xmax,
+      annotations = annotations,
+      y_position = y_position
+    ),
+    manual = TRUE,
+    inherit.aes = FALSE,
+    textsize = 10,
+    fontface = "bold",
+    tip_length = 0.03,
+    vjust = 0,
+    color = "black",
+    size = 1
+  ) +
+  guides(fill = "none")
+ #ggsave("Mucosa_MARCO_Clod_Lipo.tiff", width = 14, height = 8, dpi = 300)
+```

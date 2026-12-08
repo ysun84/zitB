@@ -1,0 +1,251 @@
+---
+title: "24 hpi Clod Lipo LCN2"
+author: "Yuang Sun"
+output: html_document
+---
+
+Place Lipo_Clod_LCN2_combined_tidy_dataset.csv beside this document before
+knitting. Install the packages loaded below.
+
+```{r}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(dplyr)
+library(ggplot2)
+library(lmerTest)
+library(emmeans)
+library(ggeffects)
+library(modelr)
+library(scales)
+library(ggprism)
+library(ggbeeswarm)
+library(ggsignif)
+library(ggtext)
+library(pbkrtest)
+```
+
+## Input data and normalization
+
+The strain groups are WT and ΔzitB. Clod denotes clodronate liposomes,
+and Lipo denotes control liposomes. Each row represents one quantified region. The response is LCN2-positive area per 10,000 px².
+
+```{r}
+LCN2_clod_lipo <- read.csv("Lipo_Clod_LCN2_combined_tidy_dataset.csv") %>%
+  mutate(
+    Strain = factor(Strain, levels = c("WT", "zitB")),
+    Treatment = factor(Treatment, levels = c("Lipo", "Clod")),
+    Rabbit = factor(Rabbit),
+    Mucosa_lcn2_area = as.numeric(Mucosa_lcn2_area),
+    Mucosa_area = as.numeric(Mucosa_area)
+  ) %>%
+  mutate(
+    Mucosa_area = Mucosa_area / 10000,
+    Norm_mucosa_lcn2_area = Mucosa_lcn2_area / Mucosa_area
+  )
+```
+
+```{r}
+LCN2_clod_lipo %>%
+  count(Treatment, Strain, Rabbit)
+
+LCN2_clod_lipo %>%
+  summarize(
+    n = n(),
+    missing_lcn2 = sum(is.na(Mucosa_lcn2_area)),
+    missing_mucosa = sum(is.na(Mucosa_area)),
+    missing_norm_lcn2 = sum(is.na(Norm_mucosa_lcn2_area))
+  )
+```
+
+## Model comparison and hypothesis tests
+
+Compare the additive and strain-by-treatment interaction models by maximum
+likelihood using a likelihood-ratio test, AIC, and BIC. Both models include
+a random intercept for rabbit.
+
+```{r}
+mod_lcn2_add_ml <- lmer(
+  Norm_mucosa_lcn2_area ~ Strain + Treatment + (1 | Rabbit),
+  data = LCN2_clod_lipo,
+  REML = FALSE
+)
+
+mod_lcn2_int_ml <- lmer(
+  Norm_mucosa_lcn2_area ~ Strain * Treatment + (1 | Rabbit),
+  data = LCN2_clod_lipo,
+  REML = FALSE
+)
+
+anova(mod_lcn2_add_ml, mod_lcn2_int_ml)
+AIC(mod_lcn2_add_ml, mod_lcn2_int_ml)
+BIC(mod_lcn2_add_ml, mod_lcn2_int_ml)
+```
+
+The hypothesis tests use the additive model fitted by restricted maximum
+likelihood on the original measurement scale.
+
+```{r}
+mod_lcn2_final <- lmer(
+  Norm_mucosa_lcn2_area ~ Strain + Treatment + (1 | Rabbit),
+  data = LCN2_clod_lipo,
+  REML = TRUE
+)
+
+summary(mod_lcn2_final)
+
+lcn2_emm_strain <- emmeans(mod_lcn2_final, ~ Strain)
+lcn2_emm_treatment <- emmeans(mod_lcn2_final, ~ Treatment)
+
+lcn2_emm_strain
+pairs(lcn2_emm_strain)
+
+lcn2_emm_treatment
+pairs(lcn2_emm_treatment)
+```
+
+## Residual checks
+
+```{r}
+LCN2_clod_lipo <- LCN2_clod_lipo %>%
+  add_residuals(mod_lcn2_final, var = "lcn2_resid_final") %>%
+  add_predictions(mod_lcn2_final, var = "lcn2_fitted_final")
+
+LCN2_clod_lipo %>%
+  ggplot(aes(sample = lcn2_resid_final)) +
+  geom_qq() +
+  geom_qq_line()
+
+LCN2_clod_lipo %>%
+  ggplot(aes(x = lcn2_fitted_final, y = lcn2_resid_final)) +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_hline(yintercept = 0, linetype = "dashed")
+
+LCN2_clod_lipo %>%
+  ggplot(aes(x = Rabbit, y = lcn2_resid_final)) +
+  geom_boxplot() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+## Figure
+
+The figure uses predictions from original scale additive model.
+Each point is a prediction for one rabbit at its strain and treatment. Uncomment the ggsave line to export the TIFF.
+
+```{r}
+strain_labels <- c(
+  "WT" = "WT",
+  "zitB" = "Δ*zitB*"
+)
+
+strain_colors <- c(
+  "WT" = "#323232",
+  "zitB" = "#1B6393"
+)
+
+treatment_labels <- c(
+  "Lipo" = "Control liposome",
+  "Clod" = "Clodronate liposome"
+)
+```
+
+```{r}
+mod_lcn2_plot <- lmer(
+  Norm_mucosa_lcn2_area ~ Strain + Treatment + (1 | Rabbit),
+  data = LCN2_clod_lipo,
+  REML = TRUE
+)
+
+predicted_lcn2 <- ggpredict(
+  mod_lcn2_plot,
+  terms = c("Strain", "Rabbit", "Treatment"),
+  type = "random"
+) %>%
+  as_tibble() %>%
+  rename(
+    Strain = x,
+    Rabbit = group,
+    Treatment = facet,
+    Predicted_mucosa_lcn2 = predicted
+  )
+
+filtered_predicted_lcn2 <- predicted_lcn2 %>%
+  semi_join(
+    LCN2_clod_lipo %>%
+      distinct(Strain, Rabbit, Treatment),
+    by = c("Strain", "Rabbit", "Treatment")
+  ) %>%
+  mutate(
+    Strain = factor(Strain, levels = c("WT", "zitB")),
+    Treatment = factor(Treatment, levels = c("Lipo", "Clod"))
+  )
+```
+
+```{r}
+LCN2_annotations <- tibble(
+  Treatment = factor(c("Lipo", "Clod"), levels = c("Lipo", "Clod")),
+  xmin = c(1, 1),
+  xmax = c(2, 2),
+  annotations = c("ns", "ns"),
+  y_position = c(2000, 3000)
+)
+```
+
+```{r}
+filtered_predicted_lcn2 %>%
+  ggplot(aes(x = Strain, y = Predicted_mucosa_lcn2)) +
+  geom_boxplot(
+    aes(fill = Strain),
+    width = 0.55,
+    alpha = 0.5,
+    outlier.colour = NA
+  ) +
+  geom_quasirandom(
+    aes(fill = Strain),
+    width = 0.25,
+    size = 6,
+    shape = 21,
+    stroke = 0.6,
+    color = "grey30"
+  ) +
+  facet_wrap(~ Treatment, nrow = 1, labeller = as_labeller(treatment_labels)) +
+  scale_x_discrete(labels = strain_labels) +
+  scale_fill_manual(values = strain_colors) +
+  scale_y_continuous(
+    limits = c(0, 4000),
+    breaks = pretty_breaks()
+  ) +
+  labs(
+    x = "",
+    y = "Normalized mucosa LCN2 area"
+  ) +
+  theme_prism(base_size = 32) +
+  theme(
+    axis.title.x = element_text(size = 32),
+    axis.title.y = element_text(size = 30),
+    axis.text.x = ggtext::element_markdown(size = 32),
+    axis.text.y = element_text(size = 32),
+    legend.title = element_text(size = 32),
+    legend.text = element_text(size = 32),
+    strip.text = element_text(size = 32)
+  ) +
+  geom_signif(
+    data = LCN2_annotations,
+    aes(
+      xmin = xmin,
+      xmax = xmax,
+      annotations = annotations,
+      y_position = y_position
+    ),
+    manual = TRUE,
+    inherit.aes = FALSE,
+    textsize = 10,
+    fontface = "bold",
+    tip_length = 0.03,
+    vjust = 0,
+    color = "black",
+    size = 1
+  ) +
+  guides(fill = "none")
+
+# ggsave("Mucosa_LCN2_Clod_Lipo.tiff", width = 14, height = 8, dpi = 300)
+```
