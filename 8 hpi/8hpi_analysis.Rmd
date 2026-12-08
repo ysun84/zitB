@@ -1,0 +1,377 @@
+---
+title: "8 hpi bacterial burden, MARCO, and LCN2"
+author: "Yuang Sun"
+output: html_document
+---
+
+Place both input CSVs in the same folder as this document and knit it in
+RStudio. Install the packages loaded below and ggtext for the axis labels.
+
+
+```{r}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(dplyr)
+library(ggplot2)
+library(lmerTest)
+library(emmeans)
+library(ggeffects)
+library(modelr)
+library(ggprism)
+library(ggbeeswarm)
+library(ggsignif)
+library(scales)
+library(pbkrtest)
+library(ggtext)
+```
+
+## Input data and normalization
+
+Each row represents one quantified region. These CSVs use the original
+lab rabbit IDs. S4 Data uses publication IDs for the same animals.
+
+```{r}
+Marco_8hpi <- read.csv("8hpi_bac_burden_Marco.csv") %>%
+  mutate(
+    Strain = factor(Strain, levels = c("WT", "zitB")),
+    Rabbit = factor(Rabbit),
+    region_name = as.integer(region_name),
+    Shigella_area = as.numeric(Shigella_area),
+    Mucosa_marco_area = as.numeric(Mucosa_marco_area),
+    Mucosa_area = as.numeric(Mucosa_area)
+  ) %>%
+  mutate(
+    Mucosa_area = Mucosa_area / 10000,
+    bac_burden = Shigella_area / Mucosa_area,
+    Norm_mucosa_marco_area = Mucosa_marco_area / Mucosa_area
+  )
+
+LCN2_8hpi <- read.csv("LCN2_combined_tidy_dataset.csv") %>%
+  mutate(
+    Strain = factor(Strain, levels = c("WT", "zitB")),
+    Rabbit = factor(Rabbit),
+    region_name = as.integer(region_name),
+    Mucosa_lcn2_area = as.numeric(Mucosa_lcn2_area),
+    Mucosa_area = as.numeric(Mucosa_area)
+  ) %>%
+  mutate(
+    Mucosa_area = Mucosa_area / 10000,
+    Norm_mucosa_lcn2_area = Mucosa_lcn2_area / Mucosa_area
+  )
+```
+
+## Model and plot conventions
+
+Each linear mixed-effects model includes strain as a fixed effect and a
+rabbit-specific random intercept to account for multiple regions measured in one
+animal. The strain means and pairwise comparisons use emmeans. The plots show a
+model prediction for each rabbit in its observed strain group, with boxplots
+summarizing those values by strain. The Q–Q plots and residuals versus fitted
+values show the model diagnostics. Uncomment the ggsave line in a figure chunk to export its TIFF.
+
+```{r}
+strain_labels <- c(
+  "WT" = "WT",
+  "zitB" = "Δ*zitB*"
+)
+
+strain_colors <- c(
+  "WT" = "#323232",
+  "zitB" = "#1B6393"
+)
+```
+
+## Bacterial burden
+
+```{r}
+mod_bac_burden_8hpi <- lmer(
+  bac_burden ~ Strain + (1 | Rabbit),
+  data = Marco_8hpi
+)
+
+summary(mod_bac_burden_8hpi)
+
+bac_burden_emm <- emmeans(mod_bac_burden_8hpi, ~ Strain)
+bac_burden_emm
+pairs(bac_burden_emm)
+```
+
+```{r}
+Marco_8hpi %>%
+  add_residuals(mod_bac_burden_8hpi, var = "bac_burden_resid_raw") %>%
+  ggplot(aes(sample = bac_burden_resid_raw)) +
+  geom_qq() +
+  geom_qq_line()
+
+plot(
+  fitted(mod_bac_burden_8hpi),
+  residuals(mod_bac_burden_8hpi),
+  xlab = "Fitted values",
+  ylab = "Residuals"
+)
+abline(h = 0, lty = 2)
+```
+
+```{r}
+predicted_bac_burden_8hpi <- ggpredict(
+  mod_bac_burden_8hpi,
+  terms = c("Strain", "Rabbit"),
+  type = "random"
+) %>%
+  as_tibble() %>%
+  rename(
+    Strain = x,
+    Rabbit = group,
+    Predicted_bac_burden = predicted
+  ) %>%
+  semi_join(Marco_8hpi, by = c("Strain", "Rabbit"))
+```
+
+```{r}
+bac_burden_ymax <- max(predicted_bac_burden_8hpi$Predicted_bac_burden, na.rm = TRUE)
+bac_burden_sig_y <- bac_burden_ymax * 1.12
+
+predicted_bac_burden_8hpi %>%
+  ggplot(aes(x = Strain, y = Predicted_bac_burden)) +
+  geom_boxplot(
+    aes(fill = Strain),
+    width = .55,
+    alpha = .5,
+    outlier.colour = NA
+  ) +
+  geom_quasirandom(
+    aes(fill = Strain),
+    width = 0.35,
+    size = 6,
+    shape = 21,
+    stroke = 0.6,
+    color = "grey30"
+  ) +
+  scale_x_discrete(labels = strain_labels) +
+  scale_fill_manual(values = strain_colors) +
+  scale_y_continuous(
+    limits = c(0, bac_burden_sig_y * 1.08),
+    breaks = pretty_breaks()
+  ) +
+  labs(
+    x = "",
+    y = "Bacterial burden"
+  ) +
+  theme_prism(base_size = 32) +
+  theme(
+    axis.title.y = element_text(size = 32),
+    axis.text.x = ggtext::element_markdown(size = 32),
+    axis.text.y = element_text(size = 32),
+    legend.position = "none"
+  ) +
+  geom_signif(
+    comparisons = list(c("WT", "zitB")),
+    annotations = c("ns"),
+    y_position = bac_burden_sig_y,
+    textsize = 12,
+    fontface = "bold",
+    tip_length = 0.08,
+    vjust = 0,
+    color = "black",
+    size = 1.2
+  )
+#ggsave("Bac_burden_8hpi_Marco.tiff", width = 10, height = 8, dpi = 300)
+```
+
+## MARCO
+
+```{r}
+mod_mucosa_marco_8hpi <- lmer(
+  Norm_mucosa_marco_area ~ Strain + (1 | Rabbit),
+  data = Marco_8hpi
+)
+
+summary(mod_mucosa_marco_8hpi)
+
+mucosa_marco_emm <- emmeans(mod_mucosa_marco_8hpi, ~ Strain)
+mucosa_marco_emm
+pairs(mucosa_marco_emm)
+```
+
+```{r}
+Marco_8hpi %>%
+  add_residuals(mod_mucosa_marco_8hpi, var = "mucosa_marco_resid_raw") %>%
+  ggplot(aes(sample = mucosa_marco_resid_raw)) +
+  geom_qq() +
+  geom_qq_line()
+
+plot(
+  fitted(mod_mucosa_marco_8hpi),
+  residuals(mod_mucosa_marco_8hpi),
+  xlab = "Fitted values",
+  ylab = "Residuals"
+)
+abline(h = 0, lty = 2)
+```
+
+```{r}
+predicted_mucosa_marco_8hpi <- ggpredict(
+  mod_mucosa_marco_8hpi,
+  terms = c("Strain", "Rabbit"),
+  type = "random"
+) %>%
+  as_tibble() %>%
+  rename(
+    Strain = x,
+    Rabbit = group,
+    Predicted_mucosa_marco = predicted
+  ) %>%
+  semi_join(Marco_8hpi, by = c("Strain", "Rabbit"))
+```
+
+```{r}
+mucosa_marco_ymax <- max(predicted_mucosa_marco_8hpi$Predicted_mucosa_marco, na.rm = TRUE)
+mucosa_marco_sig_y <- mucosa_marco_ymax * 1.12
+
+predicted_mucosa_marco_8hpi %>%
+  ggplot(aes(x = Strain, y = Predicted_mucosa_marco)) +
+  geom_boxplot(
+    aes(fill = Strain),
+    width = .55,
+    alpha = .5,
+    outlier.colour = NA
+  ) +
+  geom_quasirandom(
+    aes(fill = Strain),
+    width = 0.35,
+    size = 6,
+    shape = 21,
+    stroke = 0.6,
+    color = "grey30"
+  ) +
+  scale_x_discrete(labels = strain_labels) +
+  scale_fill_manual(values = strain_colors) +
+  scale_y_continuous(
+    limits = c(0, 40),
+    breaks = pretty_breaks()
+  ) +
+  labs(
+    x = "",
+    y = "Normalized mucosa MARCO area"
+  ) +
+  theme_prism(base_size = 32) +
+  theme(
+    axis.title.y = element_text(size = 30),
+    axis.text.x = ggtext::element_markdown(size = 32),
+    axis.text.y = element_text(size = 32),
+    legend.position = "none"
+  ) +
+  geom_signif(
+    comparisons = list(c("WT", "zitB")),
+    annotations = c("ns"),
+    y_position = 35,
+    textsize = 12,
+    fontface = "bold",
+    tip_length = 0.08,
+    vjust = 0,
+    color = "black",
+    size = 1.2
+  )
+#ggsave("Mucosa_Marco_8hpi.tiff", width = 10, height = 8, dpi = 300)
+```
+
+## LCN2
+
+```{r}
+mod_mucosa_lcn2_8hpi <- lmer(
+  Norm_mucosa_lcn2_area ~ Strain + (1 | Rabbit),
+  data = LCN2_8hpi
+)
+
+summary(mod_mucosa_lcn2_8hpi)
+
+mucosa_lcn2_emm <- emmeans(mod_mucosa_lcn2_8hpi, ~ Strain)
+mucosa_lcn2_emm
+pairs(mucosa_lcn2_emm)
+```
+
+```{r}
+lcn2_diagnostics <- LCN2_8hpi %>%
+  add_residuals(mod_mucosa_lcn2_8hpi, var = "mucosa_lcn2_resid_raw")
+
+lcn2_diagnostics %>%
+  ggplot(aes(sample = mucosa_lcn2_resid_raw)) +
+  geom_qq() +
+  geom_qq_line()
+
+lcn2_diagnostics %>%
+  ggplot(aes(Rabbit, mucosa_lcn2_resid_raw)) +
+  geom_boxplot()
+
+plot(
+  fitted(mod_mucosa_lcn2_8hpi),
+  residuals(mod_mucosa_lcn2_8hpi),
+  xlab = "Fitted values",
+  ylab = "Residuals"
+)
+abline(h = 0, lty = 2)
+```
+
+```{r}
+predicted_mucosa_lcn2_8hpi <- ggpredict(
+  mod_mucosa_lcn2_8hpi,
+  terms = c("Strain", "Rabbit"),
+  type = "random"
+) %>%
+  as_tibble() %>%
+  rename(
+    Strain = x,
+    Rabbit = group,
+    Predicted_mucosa_lcn2 = predicted
+  ) %>%
+  semi_join(LCN2_8hpi, by = c("Strain", "Rabbit"))
+```
+
+```{r}
+mucosa_lcn2_ymax <- max(predicted_mucosa_lcn2_8hpi$Predicted_mucosa_lcn2, na.rm = TRUE)
+mucosa_lcn2_sig_y <- mucosa_lcn2_ymax * 1.12
+
+predicted_mucosa_lcn2_8hpi %>%
+  ggplot(aes(x = Strain, y = Predicted_mucosa_lcn2)) +
+  geom_boxplot(
+    aes(fill = Strain),
+    width = .55,
+    alpha = .5,
+    outlier.colour = NA
+  ) +
+  geom_quasirandom(
+    aes(fill = Strain),
+    width = 0.35,
+    size = 6,
+    shape = 21,
+    stroke = 0.6,
+    color = "grey30"
+  ) +
+  scale_x_discrete(labels = strain_labels) +
+  scale_fill_manual(values = strain_colors) +
+  scale_y_continuous(
+    limits = c(0, 40), breaks = seq(0, 40, 10)) +
+  labs(
+    x = "",
+    y = "Normalized mucosa LCN2 area"
+  ) +
+  theme_prism(base_size = 32) +
+  theme(
+    axis.title.y = element_text(size = 30),
+    axis.text.x = ggtext::element_markdown(size = 32),
+    axis.text.y = element_text(size = 32),
+    legend.position = "none"
+  ) +
+  geom_signif(
+    comparisons = list(c("WT", "zitB")),
+    annotations = c("ns"),
+    y_position = 35,
+    textsize = 12,
+    fontface = "bold",
+    tip_length = 0.08,
+    vjust = 0,
+    color = "black",
+    size = 1.2
+  )
+#ggsave("Mucosa_LCN2_8hpi.tiff", width = 10, height = 8, dpi = 300)
+```
