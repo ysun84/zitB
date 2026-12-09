@@ -14,3 +14,9 @@ Download the repository and run the `.Rmd` files in RStudio alongside their inpu
 
 The CSVs use the original lab rabbit identifiers. S4 Data uses
 publication identifiers for the same animals.
+
+## License
+
+The R Markdown code is licensed under the [MIT License](LICENSE).
+The accompanying CSV datasets are licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
